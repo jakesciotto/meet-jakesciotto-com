@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 import { serviceClient } from "@/lib/supabase";
-import { insertEvent } from "@/lib/google-calendar";
+import { deleteEvent, insertEvent } from "@/lib/google-calendar";
 import { sendHostBookingNotice } from "@/lib/email";
 import { MEETING_DURATIONS } from "@/lib/durations";
 import { loadSlots } from "@/lib/load-slots";
@@ -136,25 +136,28 @@ export async function createBooking(
     .select("id")
     .single();
 
-  if (insertError?.code === EXCLUSION_VIOLATION) {
-    clearSlotsCache();
-    return {
-      ok: false,
-      error: "slot_taken",
-      message: "That time was just taken. Pick another.",
-    };
-  }
-
   if (insertError || !inserted) {
-    console.error(
-      "Inserted Google event but failed to write audit row",
-      insertError,
-    );
+    try {
+      await deleteEvent(event.eventId);
+    } catch (e) {
+      console.error("Failed to delete orphaned Google event", e);
+    }
+
+    if (insertError?.code === EXCLUSION_VIOLATION) {
+      clearSlotsCache();
+      return {
+        ok: false,
+        error: "slot_taken",
+        message: "That time was just taken. Pick another.",
+      };
+    }
+
+    console.error("Failed to write booking row", insertError);
     return {
       ok: false,
       error: "unknown",
       message:
-        "booking partially succeeded. jake probably botched something in the code. reach out to him to confirm.",
+        "We couldn't save your booking. Try again, or pick another time.",
     };
   }
 

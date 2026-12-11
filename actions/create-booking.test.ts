@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const loadSlots = vi.fn();
 const insertEvent = vi.fn();
+const deleteEvent = vi.fn();
 const insertSingle = vi.fn();
 const clearSlotsCache = vi.fn();
 const sendHostBookingNotice = vi.fn();
@@ -9,7 +10,7 @@ const sendHostBookingNotice = vi.fn();
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => fn() }));
 vi.mock("@/lib/load-slots", () => ({ loadSlots }));
-vi.mock("@/lib/google-calendar", () => ({ insertEvent }));
+vi.mock("@/lib/google-calendar", () => ({ insertEvent, deleteEvent }));
 vi.mock("@/lib/slots-cache", () => ({ clearSlotsCache }));
 vi.mock("@/lib/email", () => ({ sendHostBookingNotice }));
 vi.mock("@/lib/supabase", () => ({
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   loadSlots.mockResolvedValue([{ startsAt: new Date(START_ISO) }]);
   insertEvent.mockResolvedValue({ eventId: "evt_1" });
+  deleteEvent.mockResolvedValue(undefined);
   insertSingle.mockResolvedValue({ data: { id: "booking_1" }, error: null });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -98,7 +100,7 @@ describe("createBooking availability", () => {
 });
 
 describe("createBooking insert failure", () => {
-  it("returns slot_taken on an overlap violation", async () => {
+  it("deletes the Google event and returns slot_taken on an overlap violation", async () => {
     insertSingle.mockResolvedValue({
       data: null,
       error: { code: "23P01", message: "conflicting key value" },
@@ -106,7 +108,41 @@ describe("createBooking insert failure", () => {
     const createBooking = await load();
     const result = await createBooking(validInput());
     expect(result).toMatchObject({ ok: false, error: "slot_taken" });
+    expect(deleteEvent).toHaveBeenCalledWith("evt_1");
     expect(clearSlotsCache).toHaveBeenCalled();
     expect(sendHostBookingNotice).not.toHaveBeenCalled();
+  });
+
+  it("deletes the Google event and returns unknown on another insert error", async () => {
+    insertSingle.mockResolvedValue({
+      data: null,
+      error: { code: "XX000", message: "boom" },
+    });
+    const createBooking = await load();
+    const result = await createBooking(validInput());
+    expect(result).toMatchObject({ ok: false, error: "unknown" });
+    expect(deleteEvent).toHaveBeenCalledWith("evt_1");
+  });
+
+  it("keeps the original error when deleting the event also fails", async () => {
+    insertSingle.mockResolvedValue({
+      data: null,
+      error: { code: "23P01", message: "conflicting key value" },
+    });
+    deleteEvent.mockRejectedValue(new Error("google down"));
+    const createBooking = await load();
+    const result = await createBooking(validInput());
+    expect(result).toMatchObject({ ok: false, error: "slot_taken" });
+    expect(console.error).toHaveBeenCalledWith(
+      "Failed to delete orphaned Google event",
+      expect.any(Error),
+    );
+  });
+
+  it("does not delete the event on success", async () => {
+    const createBooking = await load();
+    const result = await createBooking(validInput());
+    expect(result).toEqual({ ok: true, bookingId: "booking_1" });
+    expect(deleteEvent).not.toHaveBeenCalled();
   });
 });
