@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,10 @@ import { config } from "@/lib/config";
 import { LocalTime } from "@/components/local-time";
 
 type Props = { params: Promise<{ id: string }> };
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 export default async function SuccessPage({ params }: Props) {
   const { id } = await params;
