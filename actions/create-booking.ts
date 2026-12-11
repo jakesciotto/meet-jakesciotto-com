@@ -78,6 +78,7 @@ export async function createBooking(
   const startMs = new Date(input.startIso).getTime();
   const stillFree = slots.some((s) => s.startsAt.getTime() === startMs);
   if (!stillFree) {
+    clearSlotsCache();
     return {
       ok: false,
       error: "slot_taken",
