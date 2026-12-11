@@ -4,11 +4,21 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 import { serviceClient } from "@/lib/supabase";
-import { insertEvent } from "@/lib/google-calendar";
+import { deleteEvent, insertEvent } from "@/lib/google-calendar";
 import { sendHostBookingNotice } from "@/lib/email";
 import { MEETING_DURATIONS } from "@/lib/durations";
-import { getSlots } from "./get-slots";
+import { loadSlots } from "@/lib/load-slots";
 import { clearSlotsCache } from "@/lib/slots-cache";
+
+const MEETING_LINK_MAX_LENGTH = 500;
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
 const InputSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -19,9 +29,16 @@ const InputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
   conferencing: z.enum(["meet", "phone", "other"]),
   phone: z.string().trim().max(40).optional(),
-  meetingLink: z.string().trim().url().max(500).optional(),
+  meetingLink: z
+    .string()
+    .trim()
+    .max(MEETING_LINK_MAX_LENGTH)
+    .refine(isHttpsUrl, { message: "Meeting link must be an https URL." })
+    .optional(),
   notes: z.string().trim().max(1000).optional(),
 });
+
+const EXCLUSION_VIOLATION = "23P01";
 
 export type CreateBookingInput = z.infer<typeof InputSchema>;
 
@@ -57,10 +74,11 @@ export async function createBooking(
     };
   }
 
-  const slots = await getSlots(input.date, input.duration);
+  const slots = await loadSlots(input.date, input.duration);
   const startMs = new Date(input.startIso).getTime();
   const stillFree = slots.some((s) => s.startsAt.getTime() === startMs);
   if (!stillFree) {
+    clearSlotsCache();
     return {
       ok: false,
       error: "slot_taken",
@@ -120,15 +138,27 @@ export async function createBooking(
     .single();
 
   if (insertError || !inserted) {
-    console.error(
-      "Inserted Google event but failed to write audit row",
-      insertError,
-    );
+    try {
+      await deleteEvent(event.eventId);
+    } catch (e) {
+      console.error("Failed to delete orphaned Google event", e);
+    }
+
+    if (insertError?.code === EXCLUSION_VIOLATION) {
+      clearSlotsCache();
+      return {
+        ok: false,
+        error: "slot_taken",
+        message: "That time was just taken. Pick another.",
+      };
+    }
+
+    console.error("Failed to write booking row", insertError);
     return {
       ok: false,
       error: "unknown",
       message:
-        "booking partially succeeded. jake probably botched something in the code. reach out to him to confirm.",
+        "We couldn't save your booking. Try again, or pick another time.",
     };
   }
 
