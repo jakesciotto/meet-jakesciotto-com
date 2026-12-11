@@ -7,7 +7,7 @@ import { serviceClient } from "@/lib/supabase";
 import { insertEvent } from "@/lib/google-calendar";
 import { sendHostBookingNotice } from "@/lib/email";
 import { MEETING_DURATIONS } from "@/lib/durations";
-import { getSlots } from "./get-slots";
+import { loadSlots } from "@/lib/load-slots";
 import { clearSlotsCache } from "@/lib/slots-cache";
 
 const MEETING_LINK_MAX_LENGTH = 500;
@@ -37,6 +37,8 @@ const InputSchema = z.object({
     .optional(),
   notes: z.string().trim().max(1000).optional(),
 });
+
+const EXCLUSION_VIOLATION = "23P01";
 
 export type CreateBookingInput = z.infer<typeof InputSchema>;
 
@@ -72,7 +74,7 @@ export async function createBooking(
     };
   }
 
-  const slots = await getSlots(input.date, input.duration);
+  const slots = await loadSlots(input.date, input.duration);
   const startMs = new Date(input.startIso).getTime();
   const stillFree = slots.some((s) => s.startsAt.getTime() === startMs);
   if (!stillFree) {
@@ -133,6 +135,15 @@ export async function createBooking(
     })
     .select("id")
     .single();
+
+  if (insertError?.code === EXCLUSION_VIOLATION) {
+    clearSlotsCache();
+    return {
+      ok: false,
+      error: "slot_taken",
+      message: "That time was just taken. Pick another.",
+    };
+  }
 
   if (insertError || !inserted) {
     console.error(

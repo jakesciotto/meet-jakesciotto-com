@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const getSlots = vi.fn();
+const loadSlots = vi.fn();
 const insertEvent = vi.fn();
 const insertSingle = vi.fn();
 const clearSlotsCache = vi.fn();
@@ -8,7 +8,7 @@ const sendHostBookingNotice = vi.fn();
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/server", () => ({ after: (fn: () => unknown) => fn() }));
-vi.mock("./get-slots", () => ({ getSlots }));
+vi.mock("@/lib/load-slots", () => ({ loadSlots }));
 vi.mock("@/lib/google-calendar", () => ({ insertEvent }));
 vi.mock("@/lib/slots-cache", () => ({ clearSlotsCache }));
 vi.mock("@/lib/email", () => ({ sendHostBookingNotice }));
@@ -41,7 +41,7 @@ async function load() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  getSlots.mockResolvedValue([{ startsAt: new Date(START_ISO) }]);
+  loadSlots.mockResolvedValue([{ startsAt: new Date(START_ISO) }]);
   insertEvent.mockResolvedValue({ eventId: "evt_1" });
   insertSingle.mockResolvedValue({ data: { id: "booking_1" }, error: null });
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -78,5 +78,35 @@ describe("createBooking meetingLink validation", () => {
     expect(insertEvent).toHaveBeenCalledWith(
       expect.objectContaining({ meeting_link: "https://zoom.us/j/123" }),
     );
+  });
+});
+
+describe("createBooking availability", () => {
+  it("returns slot_taken when the fresh check no longer lists the slot", async () => {
+    loadSlots.mockResolvedValue([]);
+    const createBooking = await load();
+    const result = await createBooking(validInput());
+    expect(result).toMatchObject({ ok: false, error: "slot_taken" });
+    expect(insertEvent).not.toHaveBeenCalled();
+  });
+
+  it("checks availability without the slot cache", async () => {
+    const createBooking = await load();
+    await createBooking(validInput());
+    expect(loadSlots).toHaveBeenCalledWith("2026-09-01", 30);
+  });
+});
+
+describe("createBooking insert failure", () => {
+  it("returns slot_taken on an overlap violation", async () => {
+    insertSingle.mockResolvedValue({
+      data: null,
+      error: { code: "23P01", message: "conflicting key value" },
+    });
+    const createBooking = await load();
+    const result = await createBooking(validInput());
+    expect(result).toMatchObject({ ok: false, error: "slot_taken" });
+    expect(clearSlotsCache).toHaveBeenCalled();
+    expect(sendHostBookingNotice).not.toHaveBeenCalled();
   });
 });
