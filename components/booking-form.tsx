@@ -21,7 +21,7 @@ function isLikelyEmail(s: string): boolean {
 function isLikelyUrl(s: string): boolean {
   try {
     const u = new URL(s);
-    return u.protocol === "http:" || u.protocol === "https:";
+    return u.protocol === "https:";
   } catch {
     return false;
   }
@@ -85,7 +85,7 @@ export function BookingForm({
           "okay well if you choose that option you need to paste a link",
         );
       if (!isLikelyUrl(meetingLink))
-        return setError("paste an actual link please");
+        return setError("paste an actual https link please");
     }
 
     const input = {

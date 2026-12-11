@@ -10,6 +10,16 @@ import { MEETING_DURATIONS } from "@/lib/durations";
 import { getSlots } from "./get-slots";
 import { clearSlotsCache } from "@/lib/slots-cache";
 
+const MEETING_LINK_MAX_LENGTH = 500;
+
+function isHttpsUrl(value: string): boolean {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 const InputSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startIso: z.string().datetime(),
@@ -19,7 +29,12 @@ const InputSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(200),
   conferencing: z.enum(["meet", "phone", "other"]),
   phone: z.string().trim().max(40).optional(),
-  meetingLink: z.string().trim().url().max(500).optional(),
+  meetingLink: z
+    .string()
+    .trim()
+    .max(MEETING_LINK_MAX_LENGTH)
+    .refine(isHttpsUrl, { message: "Meeting link must be an https URL." })
+    .optional(),
   notes: z.string().trim().max(1000).optional(),
 });
 
